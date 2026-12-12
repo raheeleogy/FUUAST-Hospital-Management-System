@@ -14,6 +14,8 @@ const AppointmentsManager = ({ allowCreate = false }) => {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [receiptPreview, setReceiptPreview] = useState(null);
+  const [paymentActionBusy, setPaymentActionBusy] = useState('');
 
   // Modal state for Approve / Reschedule / Reject / Consultation Notes
   const [selectedApt, setSelectedApt] = useState(null);
@@ -128,6 +130,34 @@ const AppointmentsManager = ({ allowCreate = false }) => {
         type: 'error',
         text: err.response?.data?.message || 'Failed to update appointment.',
       });
+    }
+  };
+
+  const viewPaymentReceipt = async (apt) => {
+    try {
+      const { data } = await api.get(`/appointments/${apt._id}/payment-receipt`);
+      setReceiptPreview({ ...data, appointmentRef: apt.appointmentRef });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.message || 'Could not load payment receipt.' });
+    }
+  };
+
+  const reviewPayment = async (apt, status) => {
+    const remarks = status === 'Rejected'
+      ? window.prompt('Enter a reason for rejecting this payment:', 'Receipt or transaction could not be verified.')
+      : window.prompt('Optional verification remarks:', 'Payment verified.');
+    if (status === 'Rejected' && remarks === null) return;
+    if (status === 'Verified' && remarks === null) return;
+    setPaymentActionBusy(apt._id);
+    try {
+      const { data } = await api.put(`/appointments/${apt._id}/payment-status`, { status, remarks: remarks || '' });
+      const emailText = data.emailResult?.sent ? ' Patient email sent.' : data.emailResult?.configured === false ? ' Email not sent: SMTP is not configured.' : '';
+      setFeedback({ type: 'success', text: `${data.message}${emailText}` });
+      loadData();
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.message || 'Could not update payment status.' });
+    } finally {
+      setPaymentActionBusy('');
     }
   };
 
@@ -255,7 +285,8 @@ const AppointmentsManager = ({ allowCreate = false }) => {
                     <th>Department & Doctor</th>
                     <th>Schedule</th>
                     <th>Reason</th>
-                    <th>Status</th>
+                    <th>Appointment</th>
+                    <th>Payment</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
@@ -291,12 +322,31 @@ const AppointmentsManager = ({ allowCreate = false }) => {
                           </small>
                         )}
                       </td>
+                      <td><StatusBadge status={apt.status} /></td>
                       <td>
-                        <StatusBadge status={apt.status} />
+                        {apt.paymentRequired ? (
+                          <div>
+                            <StatusBadge status={apt.payment?.status || 'Pending Verification'} />
+                            <small style={{ display: 'block', color: 'var(--text-muted)', marginTop: 4 }}>
+                              PKR {Number(apt.payment?.amount || 0).toLocaleString('en-PK')} · {apt.payment?.paymentMethod || 'Manual'}
+                            </small>
+                            {canManageApproval && apt.payment && (
+                              <div className="table-actions" style={{ marginTop: 6 }}>
+                                <button type="button" className="btn btn-outline btn-sm" onClick={() => viewPaymentReceipt(apt)}>View Receipt</button>
+                                {apt.payment.status === 'Pending Verification' && (
+                                  <>
+                                    <button type="button" className="btn btn-accent btn-sm" disabled={paymentActionBusy === apt._id} onClick={() => reviewPayment(apt, 'Verified')}>Verify</button>
+                                    <button type="button" className="btn btn-danger btn-sm" disabled={paymentActionBusy === apt._id} onClick={() => reviewPayment(apt, 'Rejected')}>Reject Payment</button>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ) : <small style={{ color: 'var(--text-muted)' }}>Not required (staff booking)</small>}
                       </td>
                       <td>
                         <div className="table-actions">
-                          {canManageApproval && apt.status === 'Pending' && (
+                          {canManageApproval && apt.status === 'Pending' && (!apt.paymentRequired || apt.payment?.status === 'Verified') && (
                             <>
                               <button
                                 type="button"
@@ -316,8 +366,12 @@ const AppointmentsManager = ({ allowCreate = false }) => {
                               </button>
                             </>
                           )}
+                          {canManageApproval && apt.status === 'Pending' && apt.paymentRequired && apt.payment?.status !== 'Verified' && (
+                            <small style={{ color: 'var(--text-muted)' }}>Verify payment before approval</small>
+                          )}
                           {canManageApproval &&
-                            ['Pending', 'Confirmed'].includes(apt.status) && (
+                            (apt.status === 'Confirmed' ||
+                              (apt.status === 'Pending' && (!apt.paymentRequired || apt.payment?.status === 'Verified'))) && (
                               <button
                                 type="button"
                                 className="btn btn-outline btn-sm"
@@ -364,6 +418,25 @@ const AppointmentsManager = ({ allowCreate = false }) => {
           </div>
         </div>
       </div>
+
+      {receiptPreview && (
+        <div className="modal-backdrop" onClick={() => setReceiptPreview(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Payment Receipt — {receiptPreview.appointmentRef}</h3>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setReceiptPreview(null)}>Close</button>
+            </div>
+            <div className="modal-body">
+              <p style={{ marginBottom: 12 }}>{receiptPreview.receiptName}</p>
+              {receiptPreview.receiptMimeType === 'application/pdf' ? (
+                <a className="btn btn-primary" href={receiptPreview.receiptData} target="_blank" rel="noreferrer">Open PDF Receipt</a>
+              ) : (
+                <img src={receiptPreview.receiptData} alt="Patient payment receipt" style={{ display: 'block', maxWidth: '100%', maxHeight: '65vh', margin: '0 auto', objectFit: 'contain' }} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Action Modal */}
       {selectedApt && (

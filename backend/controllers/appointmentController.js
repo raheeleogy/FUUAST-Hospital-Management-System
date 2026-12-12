@@ -2,6 +2,7 @@ const Appointment = require('../models/Appointment');
 const Patient = require('../models/Patient');
 const Doctor = require('../models/Doctor');
 const Department = require('../models/Department');
+const AppointmentPayment = require('../models/AppointmentPayment');
 const { generateCode } = require('../utils/generateId');
 const { sendAppointmentStatusEmail } = require('../services/emailService');
 const { createNotification, logActivity } = require('../services/notificationService');
@@ -21,6 +22,11 @@ const createAppointment = async (req, res, next) => {
       preferredTime,
       reason,
       patientId,
+      paymentMethod,
+      transactionId,
+      receiptName,
+      receiptMimeType,
+      receiptData,
     } = req.body;
 
     if (
@@ -56,6 +62,44 @@ const createAppointment = async (req, res, next) => {
       return res.status(404).json({ message: 'Selected department was not found' });
     }
 
+    // Public/patient bookings require a manual payment submission. Staff-created
+    // appointments remain supported by the existing internal workflow.
+    const paymentRequired = !req.user || !['Admin', 'Receptionist'].includes(req.user.role);
+    if (paymentRequired) {
+      if (!Number.isFinite(Number(doctorRecord.consultationFee)) || Number(doctorRecord.consultationFee) < 1) {
+        return res.status(400).json({ message: 'The selected doctor does not have a valid consultation fee configured.' });
+      }
+      if (!paymentMethod || !transactionId || !receiptName || !receiptMimeType || !receiptData) {
+        return res.status(400).json({
+          message: 'Payment method, transaction ID and payment receipt are required before booking.',
+        });
+      }
+      const allowedMethods = ['Easypaisa', 'JazzCash', 'Bank Transfer'];
+      const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+      if (!allowedMethods.includes(paymentMethod)) {
+        return res.status(400).json({ message: 'Please select a valid payment method.' });
+      }
+      if (!allowedMimeTypes.includes(receiptMimeType)) {
+        return res.status(400).json({ message: 'Receipt must be JPG, PNG, WEBP or PDF.' });
+      }
+      if (typeof receiptData !== 'string' || !receiptData.startsWith(`data:${receiptMimeType};base64,`)) {
+        return res.status(400).json({ message: 'Payment receipt file is invalid.' });
+      }
+      const base64Part = receiptData.split(',')[1] || '';
+      if (!base64Part || Buffer.byteLength(base64Part, 'base64') > 2 * 1024 * 1024) {
+        return res.status(400).json({ message: 'Payment receipt must be 2 MB or smaller.' });
+      }
+      if (String(transactionId).trim().length < 4 || String(transactionId).trim().length > 100) {
+        return res.status(400).json({ message: 'Please enter a valid transaction ID.' });
+      }
+      const duplicateTransaction = await AppointmentPayment.findOne({
+        transactionId: String(transactionId).trim(),
+      });
+      if (duplicateTransaction) {
+        return res.status(409).json({ message: 'This transaction ID has already been submitted.' });
+      }
+    }
+
     // Link existing patient profile if available
     let linkedPatient = null;
     if (patientId) {
@@ -80,11 +124,36 @@ const createAppointment = async (req, res, next) => {
       appointmentDate: selectedDate,
       preferredTime,
       reason: reason.trim(),
+      paymentRequired,
       status: 'Pending',
       createdBy: req.user ? req.user._id : null,
     });
 
+    if (paymentRequired) {
+      try {
+        const payment = await AppointmentPayment.create({
+          appointment: appointment._id,
+          appointmentRef,
+          patientName: patientName.trim(),
+          patientEmail: email.toLowerCase().trim(),
+          amount: Number(doctorRecord.consultationFee),
+          paymentMethod,
+          transactionId: String(transactionId).trim(),
+          receiptName: String(receiptName).trim().slice(0, 180),
+          receiptMimeType,
+          receiptData,
+          status: 'Pending Verification',
+        });
+        appointment.payment = payment._id;
+        await appointment.save();
+      } catch (paymentError) {
+        await Appointment.findByIdAndDelete(appointment._id);
+        throw paymentError;
+      }
+    }
+
     const populated = await Appointment.findById(appointment._id)
+      .populate('payment', 'amount paymentMethod transactionId status createdAt')
       .populate('doctor', 'fullName specialization consultationFee')
       .populate('department', 'name code');
 
@@ -162,6 +231,7 @@ const getAppointments = async (req, res, next) => {
       .populate('doctor', 'fullName specialization consultationFee email')
       .populate('department', 'name code')
       .populate('patient', 'patientId fullName phone')
+      .populate('payment', 'amount paymentMethod transactionId status adminRemarks createdAt verifiedAt')
       .sort({ createdAt: -1 });
 
     res.json(appointments);
@@ -182,7 +252,8 @@ const trackAppointment = async (req, res, next) => {
       email: email.toLowerCase().trim(),
     })
       .populate('doctor', 'fullName specialization')
-      .populate('department', 'name');
+      .populate('department', 'name')
+      .populate('payment', 'amount paymentMethod transactionId status adminRemarks createdAt verifiedAt');
 
     if (!appointment) {
       return res.status(404).json({ message: 'No matching appointment found' });
@@ -221,6 +292,17 @@ const updateAppointmentStatus = async (req, res, next) => {
       const doctor = await Doctor.findOne({ $or: [{ user: req.user._id }, { email: req.user.email }] });
       if (!doctor || String(appointment.doctor?._id) !== String(doctor._id)) {
         return res.status(403).json({ message: 'You can only update appointments assigned to you' });
+      }
+    }
+
+    if (status === 'Confirmed' && appointment.paymentRequired) {
+      const payment = appointment.payment
+        ? await AppointmentPayment.findById(appointment.payment)
+        : null;
+      if (!payment || payment.status !== 'Verified') {
+        return res.status(400).json({
+          message: 'This appointment cannot be approved until its payment has been verified.',
+        });
       }
     }
 
@@ -302,7 +384,8 @@ const updateAppointmentStatus = async (req, res, next) => {
     const updated = await Appointment.findById(appointment._id)
       .populate('doctor', 'fullName specialization consultationFee')
       .populate('department', 'name code')
-      .populate('patient', 'patientId fullName');
+      .populate('patient', 'patientId fullName')
+      .populate('payment', 'amount paymentMethod transactionId status adminRemarks createdAt verifiedAt');
 
     res.json({
       message: `Appointment ${isRescheduled ? 'rescheduled' : appointment.status.toLowerCase()} successfully`,

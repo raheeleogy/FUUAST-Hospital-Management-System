@@ -17,6 +17,10 @@ const BookAppointmentPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState(null);
+  const [paymentInstructions, setPaymentInstructions] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('Easypaisa');
+  const [transactionId, setTransactionId] = useState('');
+  const [receiptFile, setReceiptFile] = useState(null);
 
   const [trackRef, setTrackRef] = useState('');
   const [trackEmail, setTrackEmail] = useState('');
@@ -41,12 +45,17 @@ const BookAppointmentPage = () => {
   useEffect(() => {
     const loadDropdowns = async () => {
       try {
-        const [deptRes, docRes] = await Promise.all([
+        const [deptRes, docRes, paymentRes] = await Promise.all([
           api.get('/departments'),
           api.get('/doctors'),
+          api.get('/appointments/payment-instructions'),
         ]);
         setDepartments(deptRes.data);
         setDoctors(docRes.data);
+        setPaymentInstructions(paymentRes.data);
+        if (paymentRes.data?.enabledMethods?.length) {
+          setPaymentMethod(paymentRes.data.enabledMethods[0]);
+        }
       } catch (err) {
         setError('Could not load departments and doctors from server.');
       }
@@ -58,6 +67,39 @@ const BookAppointmentPage = () => {
     ? doctors.filter((d) => d.department?._id === form.department)
     : doctors;
 
+  const selectedDoctor = doctors.find((doctor) => doctor._id === form.doctor);
+  const paymentAccountConfigured = paymentMethod === 'Easypaisa'
+    ? Boolean(paymentInstructions?.easypaisa?.accountNumber)
+    : paymentMethod === 'JazzCash'
+    ? Boolean(paymentInstructions?.jazzcash?.accountNumber)
+    : Boolean(paymentInstructions?.bank?.accountNumber || paymentInstructions?.bank?.iban);
+
+  const readReceiptAsDataUrl = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read the payment receipt.'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleReceiptChange = (file) => {
+    setError('');
+    if (!file) {
+      setReceiptFile(null);
+      return;
+    }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowed.includes(file.type)) {
+      setError('Upload a JPG, PNG, WEBP or PDF payment receipt.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Payment receipt must be 2 MB or smaller.');
+      return;
+    }
+    setReceiptFile(file);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -67,16 +109,41 @@ const BookAppointmentPage = () => {
       setError('Appointment date cannot be in the past.');
       return;
     }
+    if (!selectedDoctor) {
+      setError('Please select a doctor.');
+      return;
+    }
+    if (!transactionId.trim() || !receiptFile) {
+      setError('Enter your payment transaction ID and upload the payment receipt.');
+      return;
+    }
+    if (!paymentAccountConfigured) {
+      setError('The selected hospital payment account has not been configured yet. Please contact the hospital.');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const { data } = await api.post('/appointments', form);
+      const receiptData = await readReceiptAsDataUrl(receiptFile);
+      const payload = {
+        ...form,
+        paymentMethod,
+        transactionId: transactionId.trim(),
+        receiptName: receiptFile.name,
+        receiptMimeType: receiptFile.type,
+        receiptData,
+      };
+      const { data } = await api.post('/appointments', payload);
       setConfirmation(data.appointment);
       setForm({
         ...form,
         appointmentDate: '',
         reason: '',
       });
+      setTransactionId('');
+      setReceiptFile(null);
+      const receiptInput = document.getElementById('appointment-payment-receipt');
+      if (receiptInput) receiptInput.value = '';
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to submit appointment request.');
     } finally {
@@ -135,9 +202,9 @@ const BookAppointmentPage = () => {
                   <p>
                     Status: <StatusBadge status={confirmation.status} />
                   </p>
+                  <p><strong>Payment:</strong> Pending Verification</p>
                   <p style={{ marginTop: 6, fontSize: '0.84rem' }}>
-                    Save your reference ID to track your approval status or check your email once
-                    reviewed.
+                    Your payment receipt has been submitted. The hospital will verify it before approving your appointment. Save your reference ID.
                   </p>
                 </div>
               )}
@@ -289,9 +356,67 @@ const BookAppointmentPage = () => {
                   />
                 </div>
 
+                <div className="panel" style={{ marginTop: 20, border: '1px solid var(--border-color)' }}>
+                  <div className="panel-header">
+                    <strong>Consultation Fee & Manual Payment</strong>
+                    <strong style={{ color: 'var(--primary-blue)' }}>
+                      PKR {Number(selectedDoctor?.consultationFee || 0).toLocaleString('en-PK')}
+                    </strong>
+                  </div>
+                  <div className="panel-body">
+                    <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: 14 }}>
+                      Transfer the exact consultation fee using one of the accounts below. Your appointment will remain pending until the payment is verified by hospital staff.
+                    </p>
+                    <div className="form-group">
+                      <label className="form-label">Payment Method *</label>
+                      <select className="form-control" required value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                        {(paymentInstructions?.enabledMethods || ['Easypaisa', 'Bank Transfer']).map((method) => (
+                          <option key={method} value={method}>{method}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {paymentInstructions && (
+                      <div style={{ background: 'var(--bg-page)', border: '1px solid var(--border-color)', borderRadius: 8, padding: 14, marginBottom: 14 }}>
+                        <strong>{paymentMethod} Account Details</strong>
+                        {paymentMethod === 'Easypaisa' && (
+                          <>
+                            <p>Account title: {paymentInstructions.easypaisa?.accountTitle || paymentInstructions.accountName}</p>
+                            <p>Account holder: {paymentInstructions.easypaisa?.accountHolderName || 'Not provided'}</p>
+                            <p>Account number: {paymentInstructions.easypaisa?.accountNumber || 'Not configured yet'}</p>
+                          </>
+                        )}
+                        {paymentMethod === 'JazzCash' && (
+                          <>
+                            <p>Account title: {paymentInstructions.jazzcash?.accountTitle || paymentInstructions.accountName}</p>
+                            <p>Account number: {paymentInstructions.jazzcash?.accountNumber || 'Not configured yet'}</p>
+                          </>
+                        )}
+                        {paymentMethod === 'Bank Transfer' && (
+                          <>
+                            <p>Bank: {paymentInstructions.bank?.bankName || 'Not configured yet'}</p>
+                            <p>Account title: {paymentInstructions.bank?.accountTitle || 'Not configured yet'}</p>
+                            <p>Account holder: {paymentInstructions.bank?.accountHolderName || 'Not provided'}</p>
+                            <p>Account number: {paymentInstructions.bank?.accountNumber || 'Not configured yet'}</p>
+                            {paymentInstructions.bank?.iban && <p>IBAN: {paymentInstructions.bank.iban}</p>}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <div className="form-group">
+                      <label className="form-label">Transaction ID / Reference Number *</label>
+                      <input className="form-control" required value={transactionId} onChange={(e) => setTransactionId(e.target.value)} placeholder="Enter the transaction ID from your payment receipt" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Upload Payment Receipt * (JPG, PNG, WEBP or PDF; max 2 MB)</label>
+                      <input id="appointment-payment-receipt" className="form-control" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" required onChange={(e) => handleReceiptChange(e.target.files?.[0])} />
+                      {receiptFile && <small style={{ color: 'var(--text-muted)' }}>Selected: {receiptFile.name}</small>}
+                    </div>
+                  </div>
+                </div>
+
                 <button type="submit" className="btn btn-accent" disabled={submitting}>
                   <CalendarCheck size={18} />
-                  {submitting ? 'Submitting Request...' : 'Submit Appointment Request'}
+                  {submitting ? 'Submitting...' : 'Submit Appointment & Payment Details'}
                 </button>
               </form>
             </div>
@@ -358,6 +483,11 @@ const BookAppointmentPage = () => {
                     <p style={{ fontSize: '0.88rem' }}>
                       <strong>Department:</strong> {trackedAppointment.department?.name}
                     </p>
+                    {trackedAppointment.paymentRequired && (
+                      <p style={{ fontSize: '0.88rem' }}>
+                        <strong>Payment:</strong> {trackedAppointment.payment?.status || 'Pending Verification'}
+                      </p>
+                    )}
                     <p style={{ fontSize: '0.88rem' }}>
                       <strong>Date:</strong>{' '}
                       {new Date(

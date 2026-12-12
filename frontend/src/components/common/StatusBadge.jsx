@@ -4,10 +4,16 @@ const StatusBadge = ({ status }) => {
   const normalized = String(status || '').toLowerCase();
 
   let badgeClass = 'badge-cancelled';
-  if (normalized === 'pending' || normalized === 'requested' || normalized === 'in progress') {
+  if (
+    normalized === 'pending' ||
+    normalized === 'pending verification' ||
+    normalized === 'requested' ||
+    normalized === 'in progress'
+  ) {
     badgeClass = 'badge-pending';
   } else if (
     normalized === 'confirmed' ||
+    normalized === 'verified' ||
     normalized === 'paid' ||
     normalized === 'available' ||
     normalized === 'completed' ||

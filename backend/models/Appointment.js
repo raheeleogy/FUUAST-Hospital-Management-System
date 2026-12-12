@@ -78,6 +78,15 @@ const appointmentSchema = new mongoose.Schema(
       required: [true, 'Reason for appointment is required'],
       trim: true,
     },
+    paymentRequired: {
+      type: Boolean,
+      default: false,
+    },
+    payment: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'AppointmentPayment',
+      default: null,
+    },
     status: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Rejected', 'Cancelled', 'Completed'],

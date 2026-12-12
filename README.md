@@ -189,3 +189,65 @@ Because this is a full-stack MERN application (Node.js + Express + MongoDB + Rea
    - Create a project pointing to the `frontend` folder.
    - Build command: `npm run build` | Output directory: `dist`.
    - Set environment variable: `VITE_API_URL=https://your-backend-url.onrender.com/api`.
+
+
+---
+
+## Manual appointment payments (new)
+
+The public appointment form now requires a manual payment submission before it creates a patient appointment request.
+
+### Patient workflow
+1. Patient selects a department and doctor. The consultation fee is read from the doctor's record on the server.
+2. Patient transfers the exact amount using the configured Easypaisa, JazzCash or bank account.
+3. Patient enters the transaction/reference ID and uploads a JPG, PNG, WEBP or PDF receipt (maximum 2 MB).
+4. The appointment is created as `Pending`; its payment is `Pending Verification`.
+5. Admin/Receptionist reviews the receipt from **Admin Portal → Appointments** and marks the payment `Verified` or `Rejected`.
+6. The appointment can only be approved after its payment is `Verified`.
+7. When staff confirms, rejects or reschedules the appointment, the existing Nodemailer service sends the patient an email (provided SMTP is configured).
+
+Staff-created appointments through the internal admin/receptionist workflow remain supported without a patient-side payment upload.
+
+### Configure manual payment account details
+
+Add these environment variables to `backend/.env` for local testing and to the **Render backend service → Environment** for production. Use the hospital's real account information; do not use example or personal account details unless authorized.
+
+```env
+ENABLED_PAYMENT_METHODS=Easypaisa,Bank Transfer
+PAYMENT_ACCOUNT_NAME=Fuuast Medical Inventry
+EASYPAISA_ACCOUNT_TITLE=Fuuast Medical Inventry
+EASYPAISA_ACCOUNT_HOLDER=Muhammad Raheel Abbas
+EASYPAISA_ACCOUNT_NUMBER=03444649966
+JAZZCASH_ACCOUNT_TITLE=Fuuast Medical Inventry
+JAZZCASH_ACCOUNT_HOLDER=M. Raheel Abbas
+JAZZCASH_ACCOUNT_NUMBER=03444649966
+BANK_NAME=Mashreq Bank Limited
+BANK_ACCOUNT_TITLE=Fuuast Medical Inventry
+BANK_ACCOUNT_HOLDER=Muhammad Raheel Abbas
+BANK_ACCOUNT_NUMBER=089200053380
+BANK_IBAN=
+```
+
+At least the account number for the selected method must be configured. The patient form blocks submission if the selected payment account is not configured.
+
+### Configure email notifications
+
+The existing Nodemailer integration is reused. Configure these on Render (and in local `backend/.env`):
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your_hospital_email@gmail.com
+SMTP_PASS=your_16_character_gmail_app_password
+EMAIL_FROM=Fuuast Medical Inventry <your_hospital_email@gmail.com>
+```
+
+For Gmail, use a Google App Password (not your normal Gmail password) with 2-Step Verification enabled. Never commit `backend/.env` or share the App Password. Keep `backend/.env` excluded from Git.
+
+### Deployment notes
+- Backend request JSON limit is set to 5 MB because receipt data is sent as a base64 payload. Individual receipt files are limited to 2 MB.
+- Receipt files are stored in MongoDB (not Render's temporary filesystem), so they remain available after a Render restart or redeployment. This increases MongoDB storage use; keep the 2 MB upload limit.
+- Deploy the backend to Render and the frontend to Vercel after testing locally. Ensure the Render environment variables are saved before testing the public form.
+- After changing backend environment variables, restart/redeploy the Render service. After frontend source changes, redeploy Vercel.
+- Payment proof is manually reviewed by authorized staff. A transaction ID and uploaded screenshot alone do not prove that money has reached the hospital; staff must verify it against the actual account statement.
