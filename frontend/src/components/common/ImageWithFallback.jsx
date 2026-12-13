@@ -43,6 +43,7 @@ const ImageWithFallback = ({
       className={className}
       onError={() => setHasError(true)}
       loading="lazy"
+      decoding="async"
     />
   );
 };

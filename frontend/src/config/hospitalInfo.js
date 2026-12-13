@@ -39,7 +39,7 @@ export const hospitalInfo = {
       'Providing trusted medical consultations, emergency care, diagnostics, pharmacy services, and organized digital healthcare for students, faculty, and families in Islamabad.',
     // Royalty-free hospital background photo (local override possible in /images/hospital/)
     backgroundImage:
-      '/images/hospital-hero.png',
+      '/images/hospital-hero.webp',
   },
 
   about: {
