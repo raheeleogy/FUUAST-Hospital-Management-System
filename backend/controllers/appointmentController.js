@@ -4,7 +4,10 @@ const Doctor = require('../models/Doctor');
 const Department = require('../models/Department');
 const AppointmentPayment = require('../models/AppointmentPayment');
 const { generateCode } = require('../utils/generateId');
-const { sendAppointmentStatusEmail } = require('../services/emailService');
+const {
+  sendAppointmentStatusEmail,
+  isEmailConfigured,
+} = require('../services/emailService');
 const { createNotification, logActivity } = require('../services/notificationService');
 
 // POST /api/appointments (Public, Patient, Receptionist, Admin)
@@ -353,10 +356,7 @@ const updateAppointmentStatus = async (req, res, next) => {
     ].includes(appointment.status);
 
     // Check SMTP configuration
-    const emailConfigured = Boolean(
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-    );
+    const emailConfigured = isEmailConfigured();
 
     // Email should only be queued when SMTP is configured
     const shouldQueueEmail = shouldSendEmail && emailConfigured;

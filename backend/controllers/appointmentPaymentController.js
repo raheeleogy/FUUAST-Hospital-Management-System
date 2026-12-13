@@ -2,7 +2,10 @@
 const Appointment = require('../models/Appointment');
 const AppointmentPayment = require('../models/AppointmentPayment');
 const { createNotification, logActivity } = require('../services/notificationService');
-const { sendPaymentStatusEmail } = require('../services/emailService');
+const {
+  sendPaymentStatusEmail,
+  isEmailConfigured,
+} = require('../services/emailService');
 
 const getPaymentInstructions = async (req, res) => {
   // These are public deposit instructions supplied by the hospital.
@@ -80,10 +83,7 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
     await payment.save();
 
     // Check whether SMTP email is configured
-    const emailConfigured = Boolean(
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-    );
+    const emailConfigured = isEmailConfigured();
 
     // Prepare email data for background processing
     const emailPayload = {

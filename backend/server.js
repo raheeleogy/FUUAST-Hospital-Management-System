@@ -3,7 +3,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const connectDB = require('./config/db');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
-const { isSmtpConfigured } = require('./services/emailService');
+const { isEmailConfigured } = require('./services/emailService');
 
 // Load environment variables
 dotenv.config();
@@ -40,7 +40,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'OK',
     hospital: 'Fuuast Medical Inventry',
-    smtpConfigured: isSmtpConfigured(),
+    emailConfigured: isEmailConfigured(),
     timestamp: new Date().toISOString(),
   });
 });
@@ -65,9 +65,9 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
-  if (!isSmtpConfigured()) {
+  if (!isEmailConfigured()) {
     console.warn(
-      '[EmailService] Notice: SMTP credentials are not configured in backend/.env. Appointment emails will be skipped with a log warning until configured.'
+      '[EmailService] Brevo API credentials are missing. Email notifications are disabled until configured.'
     );
   }
 });

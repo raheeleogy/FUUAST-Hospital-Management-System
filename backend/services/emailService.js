@@ -1,34 +1,57 @@
-const nodemailer = require('nodemailer');
 const hospitalConfig = require('../config/hospitalConfig');
 
 /**
- * Checks if SMTP credentials are properly set in environment variables
+ * Checks whether the Brevo transactional email API is configured.
+ * Render Free blocks outbound SMTP, so this project uses HTTPS instead.
  */
-const isSmtpConfigured = () => {
-  const user = (process.env.SMTP_USER || '').trim();
-  const pass = (process.env.SMTP_PASS || '').trim();
-  if (!user || !pass) return false;
-  if (user.includes('your_email') || pass.includes('your_gmail_app_password')) return false;
-  return true;
+const isEmailConfigured = () => {
+  return Boolean(
+    process.env.BREVO_API_KEY?.trim() &&
+    process.env.BREVO_SENDER_EMAIL?.trim()
+  );
 };
 
+/**
+ * Sends an HTML email using Brevo's transactional email API over HTTPS.
+ * This avoids Render Free's outbound SMTP port restriction.
+ */
+const sendViaBrevo = async ({ to, subject, html }) => {
+  if (!isEmailConfigured()) {
+    throw new Error('Brevo email configuration is missing.');
+  }
 
-const createTransporter = () => {
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.gmail.com',
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: process.env.SMTP_SECURE === 'true',
+  if (!to || !String(to).trim()) {
+    throw new Error('Recipient email address is missing.');
+  }
 
-    // Prevent SMTP from holding up server operations
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-
-    auth: {
-      user: process.env.SMTP_USER?.trim(),
-      pass: process.env.SMTP_PASS?.replace(/\s/g, ''),
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'api-key': process.env.BREVO_API_KEY.trim(),
+      'content-type': 'application/json',
     },
+    body: JSON.stringify({
+      sender: {
+        name: process.env.BREVO_SENDER_NAME?.trim() || hospitalConfig.hospitalName,
+        email: process.env.BREVO_SENDER_EMAIL.trim(),
+      },
+      to: [{ email: String(to).trim() }],
+      subject,
+      htmlContent: html,
+    }),
+    signal: AbortSignal.timeout(15000),
   });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(
+      `Brevo API error ${response.status}: ${result.message || JSON.stringify(result)}`
+    );
+  }
+
+  return result;
 };
 
 
@@ -58,14 +81,14 @@ const sendAppointmentStatusEmail = async ({
   remarks,
   isRescheduled = false,
 }) => {
-  if (!isSmtpConfigured()) {
+  if (!isEmailConfigured()) {
     console.warn(
-      `[EmailService] WARNING: SMTP is not configured in backend/.env. Skipping ${status} email to ${to} for appointment ${appointmentRef}.`
+      `[EmailService] Brevo is not configured. Skipping ${status} email to ${to} for appointment ${appointmentRef}.`
     );
     return {
       sent: false,
       configured: false,
-      warning: 'SMTP credentials not configured in backend .env; email notification skipped.',
+      warning: 'Brevo API credentials are not configured; email notification skipped.',
     };
   }
 
@@ -149,14 +172,14 @@ const sendAppointmentStatusEmail = async ({
   `;
 
   try {
-    const transporter = createTransporter();
-    const info = await transporter.sendMail({
-      from: process.env.EMAIL_FROM || `${hospitalConfig.hospitalName} <${process.env.SMTP_USER}>`,
+    const info = await sendViaBrevo({
       to,
       subject: `${subjectPrefix} (${appointmentRef}) - ${hospitalConfig.hospitalName}`,
       html,
     });
-    console.log(`[EmailService] Email sent to ${to}: ${info.messageId}`);
+    console.log(
+      `[EmailService] Appointment email accepted by Brevo for ${to}. Message ID: ${info.messageId}`
+    );
     return { sent: true, configured: true, messageId: info.messageId };
   } catch (error) {
     console.error(`[EmailService] Failed to send email to ${to}: ${error.message}`);
@@ -174,8 +197,8 @@ const sendPaymentStatusEmail = async ({
   status,
   remarks = '',
 }) => {
-  if (!isSmtpConfigured()) {
-    console.warn(`[EmailService] SMTP not configured; skipping payment ${status} email to ${to}.`);
+  if (!isEmailConfigured()) {
+    console.warn(`[EmailService] Brevo is not configured; skipping payment ${status} email to ${to}.`);
     return { sent: false, configured: false };
   }
   const verified = status === 'Verified';
@@ -202,12 +225,14 @@ const sendPaymentStatusEmail = async ({
       </div>
     </div>`;
   try {
-    const info = await createTransporter().sendMail({
-      from: process.env.EMAIL_FROM || `${hospitalConfig.hospitalName} <${process.env.SMTP_USER}>`,
+    const info = await sendViaBrevo({
       to,
       subject: `${subject} (${appointmentRef})`,
       html,
     });
+    console.log(
+      `[EmailService] Payment email accepted by Brevo for ${to}. Message ID: ${info.messageId}`
+    );
     return { sent: true, configured: true, messageId: info.messageId };
   } catch (error) {
     console.error(`[EmailService] Payment email failed: ${error.message}`);
@@ -215,5 +240,9 @@ const sendPaymentStatusEmail = async ({
   }
 };
 
-module.exports = { sendAppointmentStatusEmail, sendPaymentStatusEmail, isSmtpConfigured };
+module.exports = {
+  sendAppointmentStatusEmail,
+  sendPaymentStatusEmail,
+  isEmailConfigured,
+};
 
