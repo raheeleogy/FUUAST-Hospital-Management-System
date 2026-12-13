@@ -343,22 +343,37 @@ const updateAppointmentStatus = async (req, res, next) => {
 
     await appointment.save();
 
-    // Send email notification on Confirmed, Rejected, or Rescheduled
-    let emailResult = { sent: false };
-    if (['Confirmed', 'Rejected', 'Cancelled'].includes(appointment.status)) {
-      emailResult = await sendAppointmentStatusEmail({
-        to: appointment.email,
-        patientName: appointment.patientName,
-        appointmentRef: appointment.appointmentRef,
-        doctorName: appointment.doctor?.fullName || 'Assigned Doctor',
-        departmentName: appointment.department?.name || 'Hospital Department',
-        status: appointment.status,
-        confirmedDate: appointment.confirmedDate || appointment.appointmentDate,
-        confirmedTime: appointment.confirmedTime || appointment.preferredTime,
-        remarks: appointment.remarks,
-        isRescheduled: Boolean(isRescheduled),
-      });
-    }
+
+
+    // Send email notification on Confirmed, Rejected, or Cancelled
+    const shouldSendEmail = [
+      'Confirmed',
+      'Rejected',
+      'Cancelled',
+    ].includes(appointment.status);
+
+    // Check SMTP configuration
+    const emailConfigured = Boolean(
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+    );
+
+    // Email should only be queued when SMTP is configured
+    const shouldQueueEmail = shouldSendEmail && emailConfigured;
+
+    // Prepare email data
+    const emailPayload = {
+      to: appointment.email,
+      patientName: appointment.patientName,
+      appointmentRef: appointment.appointmentRef,
+      doctorName: appointment.doctor?.fullName || 'Assigned Doctor',
+      departmentName: appointment.department?.name || 'Hospital Department',
+      status: appointment.status,
+      confirmedDate: appointment.confirmedDate || appointment.appointmentDate,
+      confirmedTime: appointment.confirmedTime || appointment.preferredTime,
+      remarks: appointment.remarks,
+      isRescheduled: Boolean(isRescheduled),
+    };
 
     // Create in-app notification for patient
     await createNotification({
@@ -387,11 +402,30 @@ const updateAppointmentStatus = async (req, res, next) => {
       .populate('patient', 'patientId fullName')
       .populate('payment', 'amount paymentMethod transactionId status adminRemarks createdAt verifiedAt');
 
+    // Send API response without waiting for Gmail
     res.json({
       message: `Appointment ${isRescheduled ? 'rescheduled' : appointment.status.toLowerCase()} successfully`,
       appointment: updated,
-      emailResult,
+      emailResult: {
+        sent: false,
+        configured: emailConfigured,
+        queued: shouldQueueEmail,
+      },
     });
+
+    // Send email independently in the background
+    if (shouldQueueEmail) {
+      setImmediate(() => {
+        sendAppointmentStatusEmail(emailPayload)
+          .catch((error) => {
+            console.error(
+              '[Appointment Email Background Error]:',
+              error.message
+            );
+          });
+      });
+    }
+
   } catch (error) {
     next(error);
   }

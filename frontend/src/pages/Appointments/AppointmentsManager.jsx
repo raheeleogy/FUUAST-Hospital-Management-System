@@ -116,11 +116,11 @@ const AppointmentsManager = ({ allowCreate = false }) => {
         isRescheduled,
       });
 
-      const emailNotice = data.emailResult?.sent
-        ? ' Email notification sent to patient.'
-        : data.emailResult?.configured === false
-        ? ' (Note: SMTP not configured in backend .env, email skipped.)'
-        : '';
+      const emailNotice = data.emailResult?.queued
+  ? ' Email notification is being processed.'
+  : data.emailResult?.configured === false
+  ? ' Email notification is not configured.'
+  : '';
 
       setFeedback({ type: 'success', text: `${data.message}.${emailNotice}` });
       setSelectedApt(null);
@@ -151,7 +151,11 @@ const AppointmentsManager = ({ allowCreate = false }) => {
     setPaymentActionBusy(apt._id);
     try {
       const { data } = await api.put(`/appointments/${apt._id}/payment-status`, { status, remarks: remarks || '' });
-      const emailText = data.emailResult?.sent ? ' Patient email sent.' : data.emailResult?.configured === false ? ' Email not sent: SMTP is not configured.' : '';
+      const emailText = data.emailResult?.queued
+  ? ' Patient email notification is being processed.'
+  : data.emailResult?.configured === false
+  ? ' Email notification is not configured.'
+  : '';
       setFeedback({ type: 'success', text: `${data.message}${emailText}` });
       loadData();
     } catch (err) {

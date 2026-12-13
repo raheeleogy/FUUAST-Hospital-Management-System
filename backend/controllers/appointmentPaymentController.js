@@ -1,3 +1,4 @@
+
 const Appointment = require('../models/Appointment');
 const AppointmentPayment = require('../models/AppointmentPayment');
 const { createNotification, logActivity } = require('../services/notificationService');
@@ -7,7 +8,9 @@ const getPaymentInstructions = async (req, res) => {
   // These are public deposit instructions supplied by the hospital.
   // Environment variables can override them in local or production deployments.
   const enabledMethods = (process.env.ENABLED_PAYMENT_METHODS || 'Easypaisa,Bank Transfer')
-    .split(',').map((method) => method.trim()).filter(Boolean);
+    .split(',')
+    .map((method) => method.trim())
+    .filter(Boolean);
 
   res.json({
     hospitalName: 'Fuuast Medical Inventry',
@@ -18,8 +21,6 @@ const getPaymentInstructions = async (req, res) => {
       accountHolderName: process.env.EASYPAISA_ACCOUNT_HOLDER || 'Muhammad Raheel Abbas',
       accountNumber: process.env.EASYPAISA_ACCOUNT_NUMBER || '03444649966',
     },
-    // JazzCash details are retained for possible future activation, but this method
-    // is not offered to patients because the hospital selected Easypaisa and Bank Transfer.
     jazzcash: {
       accountTitle: process.env.JAZZCASH_ACCOUNT_TITLE || 'Fuuast Medical Inventry',
       accountHolderName: process.env.JAZZCASH_ACCOUNT_HOLDER || 'M. Raheel Abbas',
@@ -39,27 +40,53 @@ const getPaymentInstructions = async (req, res) => {
 const updateAppointmentPaymentStatus = async (req, res, next) => {
   try {
     const { status, remarks = '' } = req.body;
+
     if (!['Verified', 'Rejected'].includes(status)) {
-      return res.status(400).json({ message: 'Payment status must be Verified or Rejected.' });
+      return res.status(400).json({
+        message: 'Payment status must be Verified or Rejected.',
+      });
     }
+
     const appointment = await Appointment.findById(req.params.id)
       .populate('doctor', 'fullName')
       .populate('department', 'name');
+
     if (!appointment || !appointment.paymentRequired || !appointment.payment) {
-      return res.status(404).json({ message: 'Manual payment record was not found.' });
+      return res.status(404).json({
+        message: 'Manual payment record was not found.',
+      });
     }
+
     const payment = await AppointmentPayment.findById(appointment.payment);
-    if (!payment) return res.status(404).json({ message: 'Payment record was not found.' });
-    if (appointment.status !== 'Pending') {
-      return res.status(400).json({ message: 'Payment can only be reviewed while the appointment is pending.' });
+
+    if (!payment) {
+      return res.status(404).json({
+        message: 'Payment record was not found.',
+      });
     }
+
+    if (appointment.status !== 'Pending') {
+      return res.status(400).json({
+        message: 'Payment can only be reviewed while the appointment is pending.',
+      });
+    }
+
+    // Update payment status
     payment.status = status;
     payment.adminRemarks = String(remarks).trim().slice(0, 500);
     payment.verifiedBy = req.user._id;
     payment.verifiedAt = new Date();
+
     await payment.save();
 
-    const emailResult = await sendPaymentStatusEmail({
+    // Check whether SMTP email is configured
+    const emailConfigured = Boolean(
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+    );
+
+    // Prepare email data for background processing
+    const emailPayload = {
       to: appointment.email,
       patientName: appointment.patientName,
       appointmentRef: appointment.appointmentRef,
@@ -67,8 +94,9 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
       paymentMethod: payment.paymentMethod,
       status,
       remarks: payment.adminRemarks,
-    });
+    };
 
+    // Create in-app notification for patient
     await createNotification({
       recipientUser: appointment.user || null,
       recipientEmail: appointment.email,
@@ -79,6 +107,8 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
         : `Your payment for ${appointment.appointmentRef} was rejected. ${payment.adminRemarks}`,
       type: 'Payment',
     });
+
+    // Record admin activity
     await logActivity({
       user: req.user,
       action: `Appointment Payment ${status}`,
@@ -86,6 +116,7 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
       details: `${appointment.appointmentRef} payment marked ${status}`,
     });
 
+    // Send response without waiting for email
     res.json({
       message: `Payment ${status.toLowerCase()} successfully.`,
       payment: {
@@ -97,8 +128,26 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
         adminRemarks: payment.adminRemarks,
         verifiedAt: payment.verifiedAt,
       },
-      emailResult,
+      emailResult: {
+        sent: false,
+        configured: emailConfigured,
+        queued: emailConfigured,
+      },
     });
+
+    // Send payment email independently in the background
+    if (emailConfigured) {
+      setImmediate(() => {
+        sendPaymentStatusEmail(emailPayload)
+          .catch((error) => {
+            console.error(
+              '[Payment Email Background Error]:',
+              error.message
+            );
+          });
+      });
+    }
+
   } catch (error) {
     next(error);
   }
@@ -107,16 +156,28 @@ const updateAppointmentPaymentStatus = async (req, res, next) => {
 const getAppointmentPaymentReceipt = async (req, res, next) => {
   try {
     const appointment = await Appointment.findById(req.params.id);
+
     if (!appointment || !appointment.payment) {
-      return res.status(404).json({ message: 'Payment receipt not found.' });
+      return res.status(404).json({
+        message: 'Payment receipt not found.',
+      });
     }
-    const payment = await AppointmentPayment.findById(appointment.payment).select('+receiptData');
-    if (!payment) return res.status(404).json({ message: 'Payment receipt not found.' });
+
+    const payment = await AppointmentPayment.findById(appointment.payment)
+      .select('+receiptData');
+
+    if (!payment) {
+      return res.status(404).json({
+        message: 'Payment receipt not found.',
+      });
+    }
+
     res.json({
       receiptName: payment.receiptName,
       receiptMimeType: payment.receiptMimeType,
       receiptData: payment.receiptData,
     });
+
   } catch (error) {
     next(error);
   }
