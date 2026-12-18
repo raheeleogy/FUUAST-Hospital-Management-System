@@ -64,6 +64,24 @@ const AboutPage = () => {
             <span className="section-tag">Leadership</span>
             <h2 className="section-title">Hospital Management Team</h2>
           </div>
+          <div className="founder-feature">
+            <div className="founder-feature-photo">
+              <ImageWithFallback
+                src="/images/raheel.jpg"
+                alt="Raheel"
+                fallbackText="Raheel"
+              />
+            </div>
+            <div className="founder-feature-content">
+              <span className="founder-kicker">Project Founder</span>
+              <h3>Raheel</h3>
+              <p className="founder-designation">Founder &amp; Project Lead</p>
+              <blockquote className="founder-quote">
+                “If you can't do great things, do small things in a great way”.
+              </blockquote>
+            </div>
+          </div>
+
           <div className="cards-grid-4">
             {teamData.map((member) => (
               <div className="team-card" key={member.id}>

@@ -222,3 +222,85 @@ img { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+
+/* Founder feature in the existing Hospital Management Team section */
+.founder-feature {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 46px);
+  max-width: 900px;
+  margin: 0 auto 42px;
+  padding: clamp(18px, 3vw, 30px);
+  border: 1px solid #dcebe9;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #f3faf9 0%, #ffffff 72%);
+  box-shadow: 0 12px 34px rgba(16, 47, 69, .085);
+}
+.founder-feature-photo {
+  height: 300px;
+  overflow: hidden;
+  border-radius: 17px;
+  background: linear-gradient(145deg, #e4f2f1, #dce8f2);
+  box-shadow: 0 10px 24px rgba(16, 47, 69, .13);
+}
+.founder-feature-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+}
+.founder-feature-content { min-width: 0; }
+.founder-kicker {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: #087f72;
+  background: #e1f5f0;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.founder-feature-content h3 {
+  margin: 0 0 5px;
+  color: var(--primary-dark);
+  font-size: clamp(1.8rem, 3.2vw, 2.45rem);
+  font-weight: 850;
+  letter-spacing: -.045em;
+}
+.founder-designation {
+  margin: 0 0 20px;
+  color: var(--accent-green);
+  font-size: 1rem;
+  font-weight: 750;
+}
+.founder-quote {
+  margin: 0;
+  padding: 17px 20px;
+  border-left: 4px solid var(--accent-green);
+  border-radius: 0 13px 13px 0;
+  background: rgba(225, 245, 240, .65);
+  color: #28495a;
+  font-size: clamp(.98rem, 1.5vw, 1.13rem);
+  font-weight: 650;
+  font-style: italic;
+  line-height: 1.7;
+}
+@media (max-width: 640px) {
+  .founder-feature {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    margin-bottom: 30px;
+    padding: 16px;
+  }
+  .founder-feature-photo {
+    width: min(100%, 280px);
+    height: 290px;
+    margin: 0 auto;
+  }
+  .founder-feature-content { text-align: center; }
+  .founder-quote { text-align: left; }
+}

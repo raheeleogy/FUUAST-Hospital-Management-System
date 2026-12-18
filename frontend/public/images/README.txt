@@ -11,3 +11,10 @@ Subfolders:
 - departments/  (Optional local department images)
 
 If any image is missing, the website displays a clean placeholder automatically without breaking the layout.
+
+
+FOUNDER PHOTO
+-------------
+Add the founder's photo using the exact filename raheel.jpg in this folder:
+frontend/public/images/raheel.jpg
+The About page will display it above the existing hospital management team cards.
