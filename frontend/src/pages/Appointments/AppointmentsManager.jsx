@@ -136,10 +136,38 @@ const AppointmentsManager = ({ allowCreate = false }) => {
   const viewPaymentReceipt = async (apt) => {
     try {
       const { data } = await api.get(`/appointments/${apt._id}/payment-receipt`);
+      if (!data?.receiptData) {
+        throw new Error('The uploaded receipt file is empty or unavailable.');
+      }
       setReceiptPreview({ ...data, appointmentRef: apt.appointmentRef });
     } catch (err) {
-      setFeedback({ type: 'error', text: err.response?.data?.message || 'Could not load payment receipt.' });
+      setFeedback({
+        type: 'error',
+        text: err.response?.data?.message || err.message || 'Could not load payment receipt.',
+      });
     }
+  };
+
+  const downloadPaymentReceipt = () => {
+    if (!receiptPreview?.receiptData) return;
+    const safeName = (receiptPreview.receiptName || `payment-receipt-${receiptPreview.appointmentRef}`)
+      .replace(/[\\/:*?"<>|]/g, '_');
+    const mimeExtensions = {
+      'application/pdf': '.pdf',
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const extension = mimeExtensions[receiptPreview.receiptMimeType] || '';
+    const filename = !extension || safeName.toLowerCase().endsWith(extension)
+      ? safeName
+      : `${safeName}${extension}`;
+    const link = document.createElement('a');
+    link.href = receiptPreview.receiptData;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   const reviewPayment = async (apt, status) => {
@@ -431,11 +459,29 @@ const AppointmentsManager = ({ allowCreate = false }) => {
               <button type="button" className="btn btn-outline btn-sm" onClick={() => setReceiptPreview(null)}>Close</button>
             </div>
             <div className="modal-body">
-              <p style={{ marginBottom: 12 }}>{receiptPreview.receiptName}</p>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+                <p style={{ margin: 0, overflowWrap: 'anywhere' }}>{receiptPreview.receiptName || 'Payment receipt'}</p>
+                <button type="button" className="btn btn-primary btn-sm" onClick={downloadPaymentReceipt}>
+                  <FileText size={15} /> Download Receipt
+                </button>
+              </div>
               {receiptPreview.receiptMimeType === 'application/pdf' ? (
-                <a className="btn btn-primary" href={receiptPreview.receiptData} target="_blank" rel="noreferrer">Open PDF Receipt</a>
+                <>
+                <p style={{ marginBottom: 10 }}>
+                  <a href={receiptPreview.receiptData} target="_blank" rel="noreferrer">Open PDF in a new tab</a>
+                </p>
+                <iframe
+                  title={`Payment receipt ${receiptPreview.appointmentRef}`}
+                  src={receiptPreview.receiptData}
+                  style={{ display: 'block', width: '100%', height: 'min(70vh, 720px)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 8, background: '#fff' }}
+                />
+                </>
               ) : (
-                <img src={receiptPreview.receiptData} alt="Patient payment receipt" style={{ display: 'block', maxWidth: '100%', maxHeight: '65vh', margin: '0 auto', objectFit: 'contain' }} />
+                <img
+                  src={receiptPreview.receiptData}
+                  alt="Patient payment receipt"
+                  style={{ display: 'block', width: '100%', maxWidth: '100%', maxHeight: '70vh', margin: '0 auto', objectFit: 'contain', borderRadius: 8 }}
+                />
               )}
             </div>
           </div>
